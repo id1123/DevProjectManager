@@ -139,3 +139,5 @@ export interface PathRow { change: PathChange; projectId: string; projectName: s
 export interface GroupItem { kind: "module" | "terminal" | "folder" | "url"; target: string }
 export interface WorkGroup { id: string; projectId: string; name: string; items: GroupItem[] }
 export interface GroupResult { index: number; label: string; status: "ready" | "invalid" | "started" | "failed" | "skipped"; message: string }
+
+export interface DroppedTarget { path: string; pathKind: PathKind; name: string; moduleType: ModuleType }

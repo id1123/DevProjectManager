@@ -1,3 +1,4 @@
+import DropProjectEntry from "./DropProjectEntry";
 import { GroupRunner, PathMaintenance, WorkGroupsPanel } from "./WorkspacePanels";
 import type { WorkGroup } from "./types";
 import { createContext, useContext, useEffect, useMemo, useRef, useState } from "react";
@@ -104,18 +105,20 @@ export default function MainApp() {
   const [projectEditor, setProjectEditor] = useState<Project | "new" | null>(null);
   const [moduleEditor, setModuleEditor] = useState<{ project: Project; module?: ProjectModule } | null>(null);
   const [confirm, setConfirm] = useState<{ title: string; body: string; action: () => Promise<boolean> } | null>(null);
+  const [launchFailure, setLaunchFailure] = useState<{ moduleId: string; message: string } | null>(null);
   const [toast, setToast] = useState<ToastState>(null);
   const toastTimer = useRef<number | null>(null);
   const [gitStatuses, setGitStatuses] = useState<Record<string, import("./types").GitStatus>>({});
   const [gitLoading, setGitLoading] = useState(false);
 
   useEffect(() => {
+    const failed = getCurrentWindow().listen<[string, string]>("project://launch-failed", event => { setLaunchFailure({ moduleId: event.payload[0], message: event.payload[1] }); void refresh(true); });
     const repair = getCurrentWindow().listen<string>("workspace://repair-path", event => setPathScope(event.payload));
     const changed = getCurrentWindow().listen("workspace://changed", () => { void refresh(true); });
     const openGroup = getCurrentWindow().listen<string>("workspace://open-group", event => {
       void api.workGroups().then(rows => { setGroups(rows); if (rows.some(g => g.id === event.payload)) setRunningGroupId(event.payload); else notify("error", "工作组合已删除"); }).catch(e => notify("error", errorMessage(e)));
     });
-    return () => { void repair.then(f => f()); void changed.then(f => f()); void openGroup.then(f => f()); };
+    return () => { void failed.then(f => f()); void repair.then(f => f()); void changed.then(f => f()); void openGroup.then(f => f()); };
   }, []);
   const selectedProject = dashboard.projects.find((project) => project.id === selectedProjectId);
 
@@ -278,7 +281,7 @@ export default function MainApp() {
               {view === "all" ? <button className="primary-button" onClick={() => setProjectEditor("new")}><Plus size={18} />新建业务项目</button> : <button className="secondary-button" onClick={() => setView("all")}><LayoutGrid size={17} />查看全部项目</button>}
             </header>
             <div className="toolbar">
-              <label className="search-box"><Search size={18} /><input value={query} onChange={(event) => setQuery(event.target.value)} placeholder="搜索项目、标签或路径" />{query && <button className="icon-button compact" onClick={() => setQuery("")}><X size={15} /></button>}</label>
+              <label className="search-box"><Search size={18} /><input value={query} onChange={(event) => setQuery(event.target.value)} placeholder="搜索项目、标签或路径（支持拖入目录或 .sln 添加）" />{query && <button className="icon-button compact" onClick={() => setQuery("")}><X size={15} /></button>}</label>
               {view === "all" && <div className="density-toggle" role="group" aria-label="项目显示模式"><button className={!compactMode ? "active" : ""} aria-pressed={!compactMode} onClick={() => { setCompactMode(false); window.localStorage.setItem("project-hub:list-density", "detailed"); }}><LayoutGrid size={16} />详细</button><button className={compactMode ? "active" : ""} aria-pressed={compactMode} onClick={() => { setCompactMode(true); window.localStorage.setItem("project-hub:list-density", "compact"); }}><Rows3 size={16} />精简</button></div>}
               <button className="secondary-button" onClick={() => void refresh()}><RefreshCw size={17} />刷新列表</button>
             </div>
@@ -312,6 +315,8 @@ export default function MainApp() {
       {groupScope !== null && <WorkGroupsPanel projects={dashboard.projects} groups={groups} initialProjectId={groupScope} initialGroupId={groupEditId} onChanged={() => refresh(true)} onRun={setRunningGroupId} onClose={() => { setGroupScope(null); setGroupEditId(undefined); }} />}
       {pathScope !== null && <PathMaintenance projects={dashboard.projects} initialProjectId={pathScope} onChanged={() => refresh(true)} onClose={() => setPathScope(null)} />}
       {runningGroupId && groups.find(g => g.id === runningGroupId) && <GroupRunner key={runningGroupId} group={groups.find(g => g.id === runningGroupId)!} onClose={() => setRunningGroupId(null)} onRepair={() => { setPathScope(groups.find(g => g.id === runningGroupId)!.projectId); setRunningGroupId(null); }} onEdit={() => { setGroupEditId(runningGroupId); setGroupScope(groups.find(g => g.id === runningGroupId)!.projectId); setRunningGroupId(null); }} />}
+      <DropProjectEntry dashboard={dashboard} projectId={selectedProjectId} onChanged={() => refresh(true)} onCreateProject={() => setProjectEditor("new")} notify={notify} />
+      {launchFailure && <Modal title="项目启动失败" onClose={() => setLaunchFailure(null)}><p className="workspace-error">{launchFailure.message}</p><div className="workspace-actions"><button className="secondary-button" onClick={() => { const project = dashboard.projects.find(p => p.modules.some(m => m.id === launchFailure.moduleId)); setPathScope(project?.id ?? ""); setLaunchFailure(null); }}>检查项目路径</button><button className="primary-button" onClick={() => { setSettingsTab("ides"); setSettingsOpen(true); setLaunchFailure(null); }}>检查 IDE 配置</button></div></Modal>}
       {toast && <div className={`toast ${toast.kind}`}>{toast.message}</div>}
     </div>
     </GitContext.Provider>

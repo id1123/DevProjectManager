@@ -1,4 +1,5 @@
 mod database;
+mod drop_project;
 mod git;
 mod launcher;
 mod models;
@@ -221,6 +222,41 @@ fn open_project_terminal(module_id: String, state: State<AppState>) -> Result<()
     })?;
     services::open_project_terminal(&path)
 }
+/// Read launcher configuration without filesystem probing or status writes.
+#[tauri::command]
+async fn get_launcher_data(
+    app: AppHandle,
+) -> Result<(Dashboard, Vec<workspace::WorkGroup>), String> {
+    workspace_read(app, |db| {
+        Ok((
+            Dashboard {
+                projects: repository::list_projects(db)?,
+                ide_definitions: repository::list_ide_definitions(db)?,
+                ide_installations: repository::list_installations(db)?,
+                settings: database::get_settings(db)?,
+            },
+            workspace::list_groups(db)?,
+        ))
+    })
+    .await
+}
+
+/// Inspect a native file drop on the blocking pool.
+#[tauri::command]
+async fn inspect_dropped_target(path: String) -> Result<drop_project::DroppedTarget, String> {
+    tauri::async_runtime::spawn_blocking(move || drop_project::inspect(&path))
+        .await
+        .map_err(|e| e.to_string())?
+}
+
+/// Save the confirmed drop and refresh the tray.
+#[tauri::command]
+async fn save_dropped_project(input: ModuleInput, app: AppHandle) -> Result<ProjectModule, String> {
+    let result = workspace_read(app.clone(), move |db| drop_project::save(db, input)).await?;
+    refresh_tray_menu(&app);
+    Ok(result)
+}
+
 #[tauri::command]
 fn get_dashboard(state: State<AppState>) -> Result<Dashboard, String> {
     with_db(&state, |db| {
@@ -570,7 +606,8 @@ pub fn run() {
                     .map(|state| with_db(&state, |db| services::launch_module(db, module_id, None)))
                     .unwrap_or_else(|| Err("应用状态尚未初始化".into()));
                 if let Err(error) = result {
-                    eprintln!("托盘项目启动失败：{error}");
+                    show_main_window(app);
+                    let _ = app.emit_to("main", "project://launch-failed", (module_id, error));
                 } else {
                     refresh_tray_menu(app);
                     if let Some(window) = app.get_webview_window("main") {
@@ -632,6 +669,9 @@ pub fn run() {
             check_work_group,
             run_work_group,
             show_work_group,
+            get_launcher_data,
+            inspect_dropped_target,
+            save_dropped_project,
             get_dashboard,
             list_projects,
             get_project,

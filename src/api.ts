@@ -9,6 +9,9 @@ import type {
 } from "./types";
 
 export const api = {
+  launcherData: () => invoke<[DashboardData, import("./types").WorkGroup[]]>("get_launcher_data"),
+  inspectDroppedTarget: (path: string) => invoke<import("./types").DroppedTarget>("inspect_dropped_target", { path }),
+  saveDroppedProject: (input: ModuleInput) => invoke("save_dropped_project", { input }),
   showPathMaintenance: (projectId: string) => invoke<void>("show_path_maintenance", { projectId }),
   inspectPaths: (projectId?: string) => invoke<import("./types").PathRow[]>("inspect_paths", { projectId: projectId || null }),
   prefixPaths: (projectId: string, oldPrefix: string, newPrefix: string) => invoke<import("./types").PathRow[]>("prefix_paths", { projectId: projectId || null, oldPrefix, newPrefix }),

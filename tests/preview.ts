@@ -10,6 +10,7 @@ const rows = () => data.projects.flatMap(p => p.modules.map(m => ({ change: { mo
 const invoke = async (cmd: string,args: any = {}) => {
   switch(cmd) {
     case "get_dashboard": return structuredClone(data);
+    case "get_launcher_data": return [structuredClone(data), structuredClone(groups)];
     case "list_work_groups": return structuredClone(groups);
     case "git_statuses": return args.paths.map((path:string)=>({path,branch:"main",changedFiles:2,remoteUrl:null,error:null,detached:false}));
     case "inspect_paths": return rows();
@@ -30,6 +31,6 @@ const invoke = async (cmd: string,args: any = {}) => {
     default: throw new Error(`Preview fixture has no command: ${cmd}`);
   }
 };
-(window as any).__TAURI_INTERNALS__={ metadata:{currentWindow:{label:new URLSearchParams(location.search).has("launcher")?"launcher":"main"}}, transformCallback:(fn:Function)=>{const id=++serial;callbacks.set(id,fn);return id;}, invoke };
+(window as any).__TAURI_INTERNALS__={ metadata:{currentWebview:{label:"main"},currentWindow:{label:new URLSearchParams(location.search).has("launcher")?"launcher":"main"}}, transformCallback:(fn:Function)=>{const id=++serial;callbacks.set(id,fn);return id;}, invoke };
 (window as any).__TAURI_EVENT_PLUGIN_INTERNALS__={unregisterListener:()=>{}};
 void import("../src/main");
