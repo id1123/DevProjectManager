@@ -424,6 +424,36 @@ pub fn launch_module(
     Ok(result)
 }
 
+/// Choose another IDE's argument template only for a temporary override.
+fn launch_argument_template(
+    db: &Connection,
+    configured_ide: Option<&str>,
+    configured: &[String],
+    override_ide: Option<&str>,
+    path_kind: &str,
+) -> Result<Vec<String>, String> {
+    let Some(id) = override_ide.filter(|id| Some(*id) != configured_ide) else {
+        return Ok(configured.to_vec());
+    };
+    let definition = crate::repository::list_ide_definitions(db)?
+        .into_iter()
+        .find(|ide| ide.id == id)
+        .ok_or("临时 IDE 配置不存在")?;
+    if !definition
+        .supported_platforms
+        .iter()
+        .any(|p| p == platform())
+        || !definition
+            .supported_path_kinds
+            .iter()
+            .any(|k| k == path_kind)
+    {
+        return Err("临时 IDE 不支持当前平台或路径类型".into());
+    }
+    Ok(definition.default_argument_template)
+}
+
+/// Launch one project without expanding linked projects.
 pub(crate) fn launch_single_module(
     db: &Connection,
     project: &Project,
@@ -452,6 +482,13 @@ pub(crate) fn launch_single_module(
             project.name, module.name, target.path, status
         ));
     }
+    let template = launch_argument_template(
+        db,
+        module.ide_id.as_deref(),
+        &module.argument_template,
+        override_ide_id.as_deref(),
+        &target.path_kind,
+    )?;
     let ide_id = override_ide_id
         .or(module.ide_id.clone())
         .ok_or_else(|| format!("{} / {} 未指定 IDE", project.name, module.name))?;
@@ -467,7 +504,7 @@ pub(crate) fn launch_single_module(
             )
         })?;
     let target_path = PathBuf::from(&target.path);
-    let args = resolve_args(&module.argument_template, &target_path, &module.name);
+    let args = resolve_args(&template, &target_path, &module.name);
     let spawn = if installation.launch_kind == "macosApp" {
         Command::new("open")
             .arg("-a")
@@ -584,6 +621,42 @@ fn record_history(
 mod tests {
     use super::resolve_args;
     use std::path::Path;
+
+    #[test]
+    fn temporary_ide_uses_its_own_template_and_preserves_default_arguments() {
+        let db = rusqlite::Connection::open_in_memory().unwrap();
+        crate::database::migrate(&db).unwrap();
+        db.execute("INSERT INTO ide_definitions(id,name,icon,supported_platforms,supported_path_kinds,default_argument_template,built_in) VALUES('other','Other','',?1,'[\"file\"]','[\"--new-window\",\"{path}\"]',0)",[serde_json::to_string(&vec![crate::database::platform()]).unwrap()]).unwrap();
+        let original = vec!["--old-ide-flag".into(), "{path}".into()];
+        assert_eq!(
+            super::launch_argument_template(&db, Some("default"), &original, None, "file").unwrap(),
+            original
+        );
+        assert_eq!(
+            super::launch_argument_template(
+                &db,
+                Some("default"),
+                &original,
+                Some("default"),
+                "file"
+            )
+            .unwrap(),
+            original
+        );
+        assert_eq!(
+            super::launch_argument_template(&db, Some("default"), &original, Some("other"), "file")
+                .unwrap(),
+            vec!["--new-window", "{path}"]
+        );
+        assert!(super::launch_argument_template(
+            &db,
+            Some("default"),
+            &original,
+            Some("other"),
+            "directory"
+        )
+        .is_err());
+    }
 
     #[test]
     fn substitutes_unicode_paths_without_shell_quoting() {
