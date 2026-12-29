@@ -296,7 +296,12 @@ details summary:focus-visible { outline: 2px solid var(--primary); outline-offse
 .settings-stack .update-row { flex-wrap: wrap; gap: 8px; }
 .settings-stack .backup-actions { flex-wrap: wrap; }
 .settings-stack .save-row { grid-column: 1 / -1; }
-.default-ide-settings { grid-column: 1 / -1; }
+.default-ide-settings .default-ide-grid { gap: 6px; }
+.default-ide-settings .default-ide-grid select { padding-inline: 5px; }
+.tray-settings .default-ide-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+.autostart-option + .update-row { margin-top: 12px; }
+.update-badge { color: var(--primary); font-size: 10px; font-weight: 600; }
+.save-row .secondary-button { margin-right: auto; }
 .default-ide-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px; }
 .default-ide-grid label { color: var(--muted); font-size: 11px; font-weight: 600; }
 .default-ide-grid select { display: block; width: 100%; margin-top: 6px; padding: 9px 10px; border: 1px solid var(--line); border-radius: 8px; color: var(--text); background: var(--panel-muted); font-size: 12px; }
@@ -449,6 +454,13 @@ details summary:focus-visible { outline: 2px solid var(--primary); outline-offse
   .modal-backdrop { padding: 12px; }
   .modal { max-height: calc(100vh - 24px); padding-top: 16px; }
   .modal > header { margin-bottom: 12px; }
+  .settings-stack { gap: 8px; }
+  .settings-stack .settings-card { padding: 10px 12px; }
+  .settings-stack .settings-title { margin-bottom: 7px; }
+  .settings-stack .settings-title p { font-size: 11px; }
+  .settings-stack .theme-option { flex-direction: row; padding: 7px 3px; }
+  .settings-stack .default-ide-grid select { padding-block: 6px; }
+  .settings-stack .update-row { margin-top: 6px; }
   .form-stack { gap: 10px; }
   .form-stack input:not([type="checkbox"]), .form-stack textarea, .form-stack select, .setting-field input { margin-top: 5px; padding-top: 8px; padding-bottom: 8px; }
   .module-form textarea { min-height: 46px; }

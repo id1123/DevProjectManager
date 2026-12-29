@@ -1,6 +1,6 @@
 [package]
 name = "devprojectmanager"
-version = "0.8.3"
+version = "0.8.4"
 description = "Cross-platform local development project manager"
 authors = ["Project Hub"]
 edition = "2021"
@@ -30,6 +30,9 @@ serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 rusqlite = { version = "0.40", features = ["bundled"] }
 uuid = { version = "1", features = ["v4", "serde"] }
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.61", features = ["Win32_UI_Shell", "Win32_UI_WindowsAndMessaging"] }
 
 
 # Read the optimization guideline for more details: https://tauri.app/concept/size/#cargo-configuration

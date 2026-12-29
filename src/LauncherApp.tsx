@@ -2,14 +2,14 @@ import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode }
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { ArrowUpDown, Code2, Copy, CornerDownLeft, FileCode2, FolderOpen, Search, Star, Terminal, X } from "lucide-react";
 import { api, errorMessage } from "./api";
-import type { DashboardData, LauncherItem, WorkGroup } from "./types";
+import { defaultSettings, type DashboardData, type LauncherItem, type WorkGroup } from "./types";
 import { launcherItems, moduleTypeLabel, moduleTypeTone, searchLauncherItems } from "./utils";
 
 const empty: DashboardData = {
   projects: [],
   ideDefinitions: [],
   ideInstallations: [],
-  settings: { theme: "system", globalShortcut: "CommandOrControl+Shift+P", launcherWidth: 720, launcherHeight: 440, defaultIdeIds: {} },
+  settings: defaultSettings,
 };
 
 function highlightSearchText(text: string, query: string, keyPrefix: string): ReactNode {
@@ -38,6 +38,7 @@ export default function LauncherApp() {
   const [dashboard, setDashboard] = useState(empty);
   const [groups, setGroups] = useState<WorkGroup[]>([]);
   const launching = useRef(false);
+  const keepOpen = useRef(false);
   const [actionBusy, setActionBusy] = useState(false);
   const [actionNotice, setActionNotice] = useState("");
   const [temporaryIde, setTemporaryIde] = useState("");
@@ -74,6 +75,7 @@ export default function LauncherApp() {
   useEffect(() => {
     void refresh();
     const focusSearch = () => {
+      keepOpen.current = false;
       setQuery("");
       setSelected(0);
       setError("");
@@ -84,8 +86,12 @@ export default function LauncherApp() {
       window.setTimeout(() => inputRef.current?.focus(), 30);
     };
     const unlistenPromise = currentWindow.onFocusChanged(({ payload }) => {
-      if (payload) { inputRef.current?.focus(); void refresh(); }
-      else void hide();
+      if (payload) {
+        inputRef.current?.focus();
+        // Returning from the IDE must preserve the search and result order.
+        if (!keepOpen.current) void refresh();
+        keepOpen.current = false;
+      } else if (!keepOpen.current) void hide();
     });
     const unlistenShownPromise = currentWindow.listen("launcher://shown", focusSearch);
     return () => {
@@ -155,6 +161,7 @@ export default function LauncherApp() {
 
   async function hide() {
     try {
+      keepOpen.current = false;
       await api.hideLauncher();
     } catch (cause) {
       setError(errorMessage(cause));
@@ -162,17 +169,22 @@ export default function LauncherApp() {
   }
 
   /** Submit an IDE launch; an override is temporary and never saved. */
-  async function launch(item: LauncherItem, ideId?: string) {
+  async function launch(item: LauncherItem, ideId?: string, standalone = false) {
     if (launching.current) return;
     launching.current = true;
+    keepOpen.current = standalone;
     setActionBusy(true);
     setActionNotice("");
     setRepairProject(null);
     try {
       if (item.groupId) await api.showWorkGroup(item.groupId);
-      else await api.launchModule(item.module.id, ideId);
-      await hide();
+      else await api.launchModule(item.module.id, ideId, standalone);
+      if (standalone) {
+        setActionNotice(`已单独启动 ${item.module.name}`);
+        inputRef.current?.focus();
+      } else await hide();
     } catch (cause) {
+      keepOpen.current = false;
       setError(errorMessage(cause));
       if (!item.groupId) setRepairProject(item.project.id);
     } finally { launching.current = false; setActionBusy(false); }
@@ -199,7 +211,13 @@ export default function LauncherApp() {
 
   return <main className="launcher-shell">
     <div className="launcher-search"><Search size={22} /><input ref={inputRef} onCompositionStart={() => { composing.current = true; }} onCompositionEnd={() => { composing.current = false; compositionEndedAt.current = Date.now(); }} autoFocus value={query} onChange={(event) => { setQuery(event.target.value); setSelected(0); }} placeholder="搜索项目名称或拼音、标签、路径、IDE…" />{query && <button className="icon-button" title="清空搜索" onClick={() => setQuery("")}><X size={17} /></button>}<button className="icon-button launcher-close" title="关闭快速启动" onClick={() => void hide()}><X size={18} /></button></div>
-    {error ? <div className="launcher-error">{error}<div className="workspace-actions"><button className="secondary-button small" onClick={() => setError("")}>返回搜索</button>{repairProject && <button className="secondary-button small" onClick={() => void api.showPathMaintenance(repairProject).then(hide).catch(e => setError(errorMessage(e)))}>检查项目路径</button>}</div></div> : <div className="launcher-results">{items.length ? items.map((item, index) => <button key={item.module.id} ref={selected === index ? selectedItemRef : null} className={`launcher-item ${selected === index ? "selected" : ""}`} disabled={actionBusy} onMouseMove={() => { if (!actionBusy) setSelected(index); }} onClick={() => void launch(item)}><div className={`module-icon ${moduleTypeTone[item.module.moduleType]}`}><FileCode2 size={20} /></div><div className="launcher-copy"><div className="launcher-title"><strong>{highlightSearchText(item.project.name, query, "project")} <span>/</span> {highlightSearchText(item.module.name, query, "module")}</strong>{item.module.linkedModuleIds.length > 0 && <span className="linked-badge">联动 {item.module.linkedModuleIds.length}</span>}</div><small>{item.groupId ? "工作组合" : moduleTypeLabel[item.module.moduleType]} · {item.module.tags.join(" · ") || item.module.path?.path || "未配置路径"}</small></div>{item.module.isFavorite || item.project.isFavorite ? <Star size={15} fill="currentColor" className="favorite-star" /> : null}<span className="launcher-ide"><Code2 size={15} />{item.groupId ? "检查并启动" : item.ide?.name ?? "未指定 IDE"}</span></button>) : <div className="launcher-empty"><Search size={25} /><strong>{query ? "没有匹配的项目" : "还没有可启动的项目"}</strong><span>{query ? "试试项目名、拼音首字母、标签、路径或 IDE" : "请先在主窗口中完成项目配置"}</span></div>}</div>}
+    {error ? <div className="launcher-error">{error}<div className="workspace-actions"><button className="secondary-button small" onClick={() => setError("")}>返回搜索</button>{repairProject && <button className="secondary-button small" onClick={() => void api.showPathMaintenance(repairProject).then(hide).catch(e => setError(errorMessage(e)))}>检查项目路径</button>}</div></div> : <div className="launcher-results">{items.length ? items.map((item, index) => <button key={item.module.id} ref={selected === index ? selectedItemRef : null} className={`launcher-item ${selected === index ? "selected" : ""}`} disabled={actionBusy} onMouseMove={() => { if (!actionBusy) setSelected(index); }} onClick={() => void launch(item)}
+      onContextMenu={(event) => {
+        event.preventDefault();
+        if (item.groupId || event.button !== 2) return;
+        setSelected(index);
+        void launch(item, undefined, true);
+      }}><div className={`module-icon ${moduleTypeTone[item.module.moduleType]}`}><FileCode2 size={20} /></div><div className="launcher-copy"><div className="launcher-title"><strong>{highlightSearchText(item.project.name, query, "project")} <span>/</span> {highlightSearchText(item.module.name, query, "module")}</strong>{item.module.linkedModuleIds.length > 0 && <span className="linked-badge">联动 {item.module.linkedModuleIds.length}</span>}</div><small>{item.groupId ? "工作组合" : moduleTypeLabel[item.module.moduleType]} · {item.module.tags.join(" · ") || item.module.path?.path || "未配置路径"}</small></div>{item.module.isFavorite || item.project.isFavorite ? <Star size={15} fill="currentColor" className="favorite-star" /> : null}<span className="launcher-ide"><Code2 size={15} />{item.groupId ? "检查并启动" : item.ide?.name ?? "未指定 IDE"}</span></button>) : <div className="launcher-empty"><Search size={25} /><strong>{query ? "没有匹配的项目" : "还没有可启动的项目"}</strong><span>{query ? "试试项目名、拼音首字母、标签、路径或 IDE" : "请先在主窗口中完成项目配置"}</span></div>}</div>}
     {!error && activeItem && !activeItem.groupId && <section className="launcher-actions" aria-label="当前项目快捷操作">
       <div className="launcher-action-heading"><span title={`${activeItem.project.name} / ${activeItem.module.name}`}>{activeItem.module.name}</span><small role="status">{actionBusy ? "正在处理…" : actionNotice}</small></div>
       <div className="launcher-action-controls">
@@ -209,6 +227,6 @@ export default function LauncherApp() {
         <div className="launcher-temporary-ide"><select aria-label="临时使用的 IDE" title="仅本次使用，不改变默认 IDE" value={canUseTemporaryIde ? temporaryIde : ""} disabled={actionBusy || !activeItem.module.path?.path || !temporaryIdes.length} onChange={event => setTemporaryIde(event.target.value)}><option value="">{temporaryIdes.length ? "临时换 IDE…" : "暂无可用 IDE"}</option>{temporaryIdes.map(ide => <option key={ide.id} value={ide.id}>{ide.name}</option>)}</select><button disabled={actionBusy || !activeItem.module.path?.path || !canUseTemporaryIde} onClick={() => void launch(activeItem, temporaryIde)}>打开</button></div>
       </div>
     </section>}
-    <footer className="launcher-footer"><span><ArrowUpDown size={14} />选择</span><span><CornerDownLeft size={14} />打开</span><span><kbd>Esc</kbd>关闭</span><span className="launcher-count">{items.length} 个结果</span></footer>
+    <footer className="launcher-footer"><span><ArrowUpDown size={14} />选择</span><span><CornerDownLeft size={14} />打开</span><span>右键单独启动并保留窗口</span><span><kbd>Esc</kbd>关闭</span><span className="launcher-count">{items.length} 个结果</span></footer>
   </main>;
 }

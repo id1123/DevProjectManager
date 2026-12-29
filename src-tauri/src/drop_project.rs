@@ -21,7 +21,7 @@ pub struct DroppedTarget {
 pub fn inspect(path: &str) -> Result<DroppedTarget, String> {
     let target = Path::new(path);
     if !target.is_absolute() {
-        return Err("请拖入本机文件夹或 .sln 文件".into());
+        return Err("请拖入本机文件夹或 .sln / .slnx 文件".into());
     }
     let metadata = target
         .metadata()
@@ -30,9 +30,9 @@ pub fn inspect(path: &str) -> Result<DroppedTarget, String> {
         && target
             .extension()
             .and_then(|e| e.to_str())
-            .is_some_and(|e| e.eq_ignore_ascii_case("sln"));
+            .is_some_and(|e| e.eq_ignore_ascii_case("sln") || e.eq_ignore_ascii_case("slnx"));
     if !metadata.is_dir() && !solution {
-        return Err("仅支持拖入文件夹或 .sln 文件".into());
+        return Err("仅支持拖入文件夹或 .sln / .slnx 文件".into());
     }
     let name = if solution {
         target.file_stem()
@@ -98,21 +98,24 @@ mod tests {
     fn accepts_directories_and_solution_files_but_rejects_other_files() {
         let root = std::env::temp_dir().join(crate::database::new_id());
         std::fs::create_dir(&root).unwrap();
-        let solution = root.join("中文 项目.SLN");
-        std::fs::write(&solution, "").unwrap();
         let file = root.join("readme.txt");
         std::fs::write(&file, "").unwrap();
         assert_eq!(
             inspect(root.to_str().unwrap()).unwrap().path_kind,
             "directory"
         );
-        let result = inspect(solution.to_str().unwrap()).unwrap();
-        assert_eq!(result.name, "中文 项目");
-        assert_eq!(result.module_type, "api");
+        for extension in ["sln", "SLN", "slnx", "SLNX"] {
+            let solution = root.join(format!("中文 项目.{extension}"));
+            std::fs::write(&solution, "").unwrap();
+            let result = inspect(solution.to_str().unwrap()).unwrap();
+            assert_eq!(result.path_kind, "file");
+            assert_eq!(result.name, "中文 项目");
+            assert_eq!(result.module_type, "api");
+            std::fs::remove_file(solution).unwrap();
+        }
         assert!(inspect(file.to_str().unwrap()).is_err());
         assert!(inspect(root.join("missing").to_str().unwrap()).is_err());
         assert!(inspect("relative").is_err());
-        std::fs::remove_file(solution).unwrap();
         std::fs::remove_file(file).unwrap();
         std::fs::remove_dir(root).unwrap();
     }
@@ -125,19 +128,20 @@ mod tests {
             [],
         )
         .unwrap();
-        let target = std::env::temp_dir().to_string_lossy().to_string();
+        let target = std::env::temp_dir().join(format!("{}.slnx", crate::database::new_id()));
+        std::fs::write(&target, "<Solution />").unwrap();
         let mut input = ModuleInput {
             id: None,
             project_id: "p".into(),
             name: "test".into(),
-            module_type: "other".into(),
+            module_type: "api".into(),
             description: None,
             tags: vec![],
             is_favorite: false,
             sort_order: 0,
             path: Some(crate::models::PathInput {
-                path: target,
-                path_kind: "directory".into(),
+                path: target.to_string_lossy().into_owned(),
+                path_kind: "file".into(),
             }),
             ide_id: None,
             argument_template: vec![],
@@ -148,5 +152,6 @@ mod tests {
         input.id = Some(saved.id);
         assert!(save(&mut db, input).unwrap_err().contains("覆盖"));
         assert_eq!(repository::list_projects(&db).unwrap()[0].modules.len(), 1);
+        std::fs::remove_file(target).unwrap();
     }
 }

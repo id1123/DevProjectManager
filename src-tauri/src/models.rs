@@ -178,6 +178,14 @@ fn default_enabled() -> bool {
     true
 }
 
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum TrayAction {
+    #[default]
+    QuickPanel,
+    MainPanel,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct AppSettings {
@@ -185,6 +193,12 @@ pub struct AppSettings {
     pub global_shortcut: String,
     pub launcher_width: i64,
     pub launcher_height: i64,
+    #[serde(default)]
+    pub auto_check_updates: bool,
+    #[serde(default)]
+    pub tray_left_click: TrayAction,
+    #[serde(default)]
+    pub tray_right_click: TrayAction,
     #[serde(default)]
     pub default_ide_ids: HashMap<String, String>,
 }
@@ -196,6 +210,9 @@ impl Default for AppSettings {
             global_shortcut: "CommandOrControl+Shift+P".into(),
             launcher_width: 720,
             launcher_height: 440,
+            auto_check_updates: false,
+            tray_left_click: TrayAction::QuickPanel,
+            tray_right_click: TrayAction::QuickPanel,
             default_ide_ids: HashMap::new(),
         }
     }
@@ -257,7 +274,7 @@ pub struct ModulePlatformConfig {
 
 #[cfg(test)]
 mod tests {
-    use super::AppSettings;
+    use super::{AppSettings, TrayAction};
 
     #[test]
     fn old_settings_without_default_apps_still_load() {
@@ -266,5 +283,23 @@ mod tests {
         )
         .unwrap();
         assert!(settings.default_ide_ids.is_empty());
+        assert!(!settings.auto_check_updates);
+        assert_eq!(settings.tray_left_click, TrayAction::QuickPanel);
+        assert_eq!(settings.tray_right_click, TrayAction::QuickPanel);
+    }
+
+    #[test]
+    fn saves_independent_tray_actions_and_update_preference() {
+        let db = rusqlite::Connection::open_in_memory().unwrap();
+        crate::database::migrate(&db).unwrap();
+        let mut settings = crate::database::get_settings(&db).unwrap();
+        assert!(!settings.auto_check_updates);
+        settings.auto_check_updates = true;
+        settings.tray_right_click = TrayAction::MainPanel;
+        crate::database::put_settings(&db, &settings).unwrap();
+        let saved = serde_json::to_value(crate::database::get_settings(&db).unwrap()).unwrap();
+        assert_eq!(saved["autoCheckUpdates"], true);
+        assert_eq!(saved["trayLeftClick"], "quickPanel");
+        assert_eq!(saved["trayRightClick"], "mainPanel");
     }
 }

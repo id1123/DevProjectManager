@@ -35,8 +35,8 @@ export const api = {
   deleteIdeDefinition: (id: string) => invoke("delete_ide_definition", { id }),
   saveIde: (installation: SaveIdeInput) =>
     invoke("save_ide_installation", { input: installation }),
-  launchModule: (moduleId: string, ideId?: string) =>
-    invoke("launch_module", { moduleId, ideId: ideId ?? null }),
+  launchModule: (moduleId: string, ideId?: string, standalone = false) =>
+    invoke("launch_module", { moduleId, ideId: ideId ?? null, standalone }),
   revealModule: (moduleId: string) => invoke("reveal_module_path", { moduleId }),
   saveSettings: (settings: AppSettings) => invoke("save_settings", { settings }),
   setGlobalShortcut: (shortcut: string) =>
@@ -44,6 +44,7 @@ export const api = {
   exportConfig: (path: string) => invoke("export_config", { path }),
   importConfig: (path: string) => invoke("import_config", { path }),
   hideLauncher: () => invoke("hide_launcher_window"),
+  quit: () => invoke<void>("quit_app"),
   gitStatuses: (paths: string[]) => invoke<import("./types").GitStatus[]>("git_statuses", { paths }),
   openProjectTerminal: (moduleId: string) => invoke("open_project_terminal", { moduleId }),
 };

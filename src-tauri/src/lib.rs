@@ -5,6 +5,8 @@ mod launcher;
 mod models;
 mod repository;
 mod services;
+#[cfg(windows)]
+mod tray_windows;
 mod workspace;
 
 use database::AppState;
@@ -12,7 +14,7 @@ use models::*;
 use std::str::FromStr;
 use tauri::{
     menu::{MenuBuilder, MenuItemBuilder, SubmenuBuilder},
-    tray::TrayIconBuilder,
+    tray::{MouseButton, MouseButtonState, TrayIcon, TrayIconBuilder, TrayIconEvent},
     AppHandle, Emitter, Manager, State, WebviewWindow, WindowEvent,
 };
 use tauri_plugin_autostart::ManagerExt as AutostartManagerExt;
@@ -62,16 +64,21 @@ const TRAY_QUIT: &str = "tray-quit";
 const TRAY_RECENT_PREFIX: &str = "tray-recent-";
 const TRAY_BUSINESS_PREFIX: &str = "tray-business-";
 const TRAY_PROJECT_PREFIX: &str = "tray-project-";
+const TRAY_SINGLE_PREFIX: &str = "tray-single-";
 const PROJECT_LAUNCHED_EVENT: &str = "project://launched";
 
 fn show_main_window(app: &AppHandle) {
     if let Some(window) = app.get_webview_window("main") {
+        let _ = window.unminimize();
         let _ = window.show();
         let _ = window.set_focus();
     }
 }
 
-fn build_tray_menu(app: &AppHandle) -> Result<tauri::menu::Menu<tauri::Wry>, String> {
+fn build_tray_menu(
+    app: &AppHandle,
+    standalone_menu: bool,
+) -> Result<tauri::menu::Menu<tauri::Wry>, String> {
     let projects = app
         .try_state::<AppState>()
         .and_then(|state| {
@@ -163,6 +170,24 @@ fn build_tray_menu(app: &AppHandle) -> Result<tauri::menu::Menu<tauri::Wry>, Str
                         .map_err(|e| e.to_string())?;
                 submenu = submenu.item(&item);
             }
+            if standalone_menu
+                && project
+                    .modules
+                    .iter()
+                    .any(|m| !m.linked_module_ids.is_empty())
+            {
+                let mut single = SubmenuBuilder::new(app, "单独启动");
+                for module in project
+                    .modules
+                    .iter()
+                    .filter(|m| !m.linked_module_ids.is_empty())
+                {
+                    single =
+                        single.text(format!("{TRAY_SINGLE_PREFIX}{}", module.id), &module.name);
+                }
+                let single = single.build().map_err(|e| e.to_string())?;
+                submenu = submenu.separator().item(&single);
+            }
             for group in groups.iter().filter(|g| g.project_id == project.id) {
                 let item = MenuItemBuilder::with_id(
                     format!("tray-group-{}", group.id),
@@ -186,15 +211,82 @@ fn build_tray_menu(app: &AppHandle) -> Result<tauri::menu::Menu<tauri::Wry>, Str
 
 fn refresh_tray_menu(app: &AppHandle) {
     if let Some(tray) = app.tray_by_id(TRAY_ID) {
-        match build_tray_menu(app) {
+        match build_tray_menu(app, !cfg!(windows)) {
             Ok(menu) => {
-                if let Err(error) = tray.set_menu(Some(menu)) {
+                if let Err(error) = tray.set_menu(Some(menu.clone())) {
                     eprintln!("托盘菜单刷新失败：{error}");
+                    return;
                 }
+                #[cfg(windows)]
+                bind_project_clicks(&tray, &menu);
             }
             Err(error) => eprintln!("托盘菜单构建失败：{error}"),
         }
     }
+}
+
+/// Use a native submenu if the Windows tray cannot report project right clicks.
+#[cfg(windows)]
+fn bind_project_clicks(tray: &TrayIcon, menu: &tauri::menu::Menu<tauri::Wry>) {
+    if let Err(error) = tray_windows::bind(tray, menu) {
+        eprintln!("托盘右键不可用，使用单独启动子菜单：{error}");
+        if let Ok(fallback) = build_tray_menu(tray.app_handle(), true) {
+            let _ = tray.set_menu(Some(fallback));
+        }
+    }
+}
+
+/// Let the native tray open its menu only for buttons configured for the quick panel.
+fn apply_tray_actions(app: &AppHandle, settings: &AppSettings) -> Result<(), String> {
+    let tray = app.tray_by_id(TRAY_ID).ok_or("找不到系统托盘")?;
+    let left = settings.tray_left_click == TrayAction::QuickPanel;
+    let right = settings.tray_right_click == TrayAction::QuickPanel;
+    tray.with_inner_tray_icon(move |icon| {
+        icon.set_show_menu_on_left_click(left);
+        icon.set_show_menu_on_right_click(right);
+    })
+    .map_err(|e| e.to_string())
+}
+
+/// Restore the main window when its assigned tray button is released.
+fn handle_tray_click(tray: &TrayIcon, event: TrayIconEvent) {
+    let TrayIconEvent::Click {
+        button,
+        button_state: MouseButtonState::Up,
+        ..
+    } = event
+    else {
+        return;
+    };
+    let app = tray.app_handle();
+    let settings = get_settings(app.state()).unwrap_or_default();
+    let action = match button {
+        MouseButton::Left => settings.tray_left_click,
+        MouseButton::Right => settings.tray_right_click,
+        _ => return,
+    };
+    if action == TrayAction::MainPanel {
+        show_main_window(app);
+    }
+}
+
+/// Share the launch history, error reporting and refresh path between both tray actions.
+fn launch_from_tray(app: &AppHandle, module_id: &str, standalone: bool) {
+    if let Err(error) = launch_module(
+        module_id.to_owned(),
+        None,
+        Some(standalone),
+        app.clone(),
+        app.state(),
+    ) {
+        show_main_window(app);
+        let _ = app.emit_to("main", "project://launch-failed", (module_id, error));
+    }
+}
+
+#[tauri::command]
+fn quit_app(app: AppHandle) {
+    app.exit(0);
 }
 
 #[tauri::command]
@@ -357,11 +449,14 @@ fn get_settings(state: State<AppState>) -> Result<AppSettings, String> {
     with_db(&state, |db| database::get_settings(db))
 }
 #[tauri::command]
-fn save_settings(settings: AppSettings, state: State<AppState>) -> Result<AppSettings, String> {
-    with_db(&state, |db| {
-        database::put_settings(db, &settings)?;
-        Ok(settings)
-    })
+fn save_settings(
+    settings: AppSettings,
+    app: AppHandle,
+    state: State<AppState>,
+) -> Result<AppSettings, String> {
+    with_db(&state, |db| database::put_settings(db, &settings))?;
+    apply_tray_actions(&app, &settings)?;
+    Ok(settings)
 }
 #[tauri::command]
 fn set_global_shortcut(
@@ -389,10 +484,13 @@ fn hide_launcher_window(window: WebviewWindow) -> Result<(), String> {
 fn launch_module(
     module_id: String,
     ide_id: Option<String>,
+    standalone: Option<bool>,
     app: AppHandle,
     state: State<AppState>,
 ) -> Result<LaunchResult, String> {
-    let result = with_db(&state, |db| services::launch_module(db, &module_id, ide_id));
+    let result = with_db(&state, |db| {
+        services::launch_module(db, &module_id, ide_id, standalone.unwrap_or(false))
+    });
     if result.is_ok() {
         refresh_tray_menu(&app);
         if let Some(window) = app.get_webview_window("main") {
@@ -416,6 +514,7 @@ fn import_config(
     state: State<AppState>,
 ) -> Result<ImportResult, String> {
     let result = with_db(&state, |db| services::read_import_file(db, &path))?;
+    apply_tray_actions(&app, &get_settings(state)?)?;
     refresh_tray_menu(&app);
     Ok(result)
 }
@@ -597,28 +696,18 @@ pub fn run() {
                 app.exit(0);
             } else if let Some(group_id) = id.strip_prefix("tray-group-") {
                 let _ = show_work_group(group_id.to_string(), app.clone());
+            } else if let Some(module_id) = id.strip_prefix(TRAY_SINGLE_PREFIX) {
+                launch_from_tray(app, module_id, true);
             } else if let Some(module_id) = id
                 .strip_prefix(TRAY_RECENT_PREFIX)
                 .or_else(|| id.strip_prefix(TRAY_PROJECT_PREFIX))
             {
-                let result = app
-                    .try_state::<AppState>()
-                    .map(|state| with_db(&state, |db| services::launch_module(db, module_id, None)))
-                    .unwrap_or_else(|| Err("应用状态尚未初始化".into()));
-                if let Err(error) = result {
-                    show_main_window(app);
-                    let _ = app.emit_to("main", "project://launch-failed", (module_id, error));
-                } else {
-                    refresh_tray_menu(app);
-                    if let Some(window) = app.get_webview_window("main") {
-                        let _ = window.emit(PROJECT_LAUNCHED_EVENT, ());
-                    }
-                }
+                launch_from_tray(app, module_id, false);
             }
         })
         .setup(|app| {
             let state = AppState::open(app.handle()).map_err(std::io::Error::other)?;
-            let shortcut = {
+            let settings = {
                 let db = state
                     .db
                     .lock()
@@ -629,21 +718,23 @@ pub fn run() {
                 if let Err(error) = services::refresh_module_path_statuses(&db) {
                     eprintln!("项目路径状态刷新失败：{error}");
                 }
-                database::get_settings(&db)
-                    .map_err(std::io::Error::other)?
-                    .global_shortcut
+                database::get_settings(&db).map_err(std::io::Error::other)?
             };
             app.manage(state);
-            let tray_menu = build_tray_menu(app.handle()).map_err(std::io::Error::other)?;
+            let tray_menu =
+                build_tray_menu(app.handle(), !cfg!(windows)).map_err(std::io::Error::other)?;
             let mut tray = TrayIconBuilder::with_id(TRAY_ID)
                 .menu(&tray_menu)
                 .tooltip("Project Hub")
-                .show_menu_on_left_click(true);
+                .on_tray_icon_event(handle_tray_click);
             if let Some(icon) = app.default_window_icon().cloned() {
                 tray = tray.icon(icon);
             }
-            tray.build(app).map_err(std::io::Error::other)?;
-            if let Err(error) = register_shortcut(app.handle(), &shortcut) {
+            let _tray = tray.build(app).map_err(std::io::Error::other)?;
+            #[cfg(windows)]
+            bind_project_clicks(&_tray, &tray_menu);
+            apply_tray_actions(app.handle(), &settings).map_err(std::io::Error::other)?;
+            if let Err(error) = register_shortcut(app.handle(), &settings.global_shortcut) {
                 eprintln!("{error}");
             }
             let autostart = app.autolaunch();
@@ -691,6 +782,7 @@ pub fn run() {
             set_global_shortcut,
             show_launcher_window,
             hide_launcher_window,
+            quit_app,
             launch_module,
             reveal_module_path,
             git_statuses,

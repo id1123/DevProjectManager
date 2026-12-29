@@ -73,8 +73,16 @@ export interface AppSettings {
   globalShortcut: string;
   launcherWidth: number;
   launcherHeight: number;
+  autoCheckUpdates: boolean;
+  trayLeftClick: "quickPanel" | "mainPanel";
+  trayRightClick: "quickPanel" | "mainPanel";
   defaultIdeIds: Partial<Record<"api" | "web" | "app", string>>;
 }
+
+export const defaultSettings: AppSettings = {
+  theme: "system", globalShortcut: "CommandOrControl+Shift+P", launcherWidth: 720, launcherHeight: 440,
+  autoCheckUpdates: false, trayLeftClick: "quickPanel", trayRightClick: "quickPanel", defaultIdeIds: {},
+};
 
 export interface DashboardData {
   projects: Project[];

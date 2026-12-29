@@ -23,7 +23,7 @@ export default function DropProjectEntry(props: Props) {
       setHover(false);
       if (payload.type !== "drop") return;
       if (blocked || checking.current) { latest.current.notify("error", "请先完成或关闭当前操作，再拖入项目"); return; }
-      if (payload.paths.length !== 1) { latest.current.notify("error", "请一次拖入一个文件夹或 .sln 文件"); return; }
+      if (payload.paths.length !== 1) { latest.current.notify("error", "请一次拖入一个文件夹或 .sln / .slnx 文件"); return; }
       checking.current = true;
       void api.inspectDroppedTarget(payload.paths[0]).then(value => {
         if (!disposed) {
@@ -35,7 +35,7 @@ export default function DropProjectEntry(props: Props) {
     void subscription.catch(e => { if (!disposed) latest.current.notify("error", `拖入监听不可用：${errorMessage(e)}`); });
     return () => { disposed = true; void subscription.then(unlisten => unlisten()).catch(() => {}); };
   }, []);
-  return <>{hover && <div className="project-drop-overlay"><FolderOpen size={40} /><strong>松开以添加项目</strong><span>支持文件夹和 .sln 文件，确认后保存配置</span></div>}{target && <DroppedProjectForm key={target.path} {...props} target={target} onClose={() => setTarget(null)} />}</>;
+  return <>{hover && <div className="project-drop-overlay"><FolderOpen size={40} /><strong>松开以添加项目</strong><span>支持文件夹和 .sln / .slnx 文件，确认后保存配置</span></div>}{target && <DroppedProjectForm key={target.path} {...props} target={target} onClose={() => setTarget(null)} />}</>;
 }
 
 /** Confirm the destination and launch configuration before adding a dropped target. */

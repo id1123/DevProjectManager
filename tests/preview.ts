@@ -1,5 +1,7 @@
 // Isolated UI fixture for browser-based layout and interaction checks.
 const callbacks = new Map<number, Function>();
+const params = new URLSearchParams(location.search);
+const label = params.has("launcher") ? "launcher" : "main";
 const listeners = new Map<number, {event: string; handler: number}>();
 let serial = 0;
 const makeModule = (id: string, name: string, type: string, path: string, valid: boolean) => ({ id, projectId: "business", name, moduleType: type, tags: [type.toUpperCase()], argumentTemplate: ["{path}"], linkedModuleIds: [], isFavorite: false, sortOrder: 0, ideId: "vscode", path: { platform: "windows", path, pathKind: type === "api" ? "file" : "directory", validationStatus: valid ? "valid" : "missing", lastValidatedAt: 0 } });
@@ -7,8 +9,15 @@ const data = { projects: [{ id: "business", name: "仓储管理系统", descript
 let groups = [{ id: "group", projectId:"business", name:"前后端联调", items:[{kind:"module",target:"api"},{kind:"module",target:"web"},{kind:"url",target:"https://example.com/swagger"}] }];
 const emit = (event: string, payload: unknown) => listeners.forEach(x => { if(x.event===event) callbacks.get(x.handler)?.({event,payload}); });
 const rows = () => data.projects.flatMap(p => p.modules.map(m => ({ change: { moduleId:m.id,oldPath:m.path.path,pathKind:m.path.pathKind,newPath:m.path.path },projectId:p.id,projectName:p.name,moduleName:m.name,status:m.path.validationStatus,message:m.path.validationStatus==="valid"?"有效":"路径不存在" })));
+Object.assign(data.projects[0].modules[0], { linkedModuleIds: ["web"], lastOpenedAt: 1711111111 });
+Object.assign(data.settings, { autoCheckUpdates: params.has("updates"), trayLeftClick: "quickPanel", trayRightClick: "quickPanel" });
 const invoke = async (cmd: string,args: any = {}) => {
   switch(cmd) {
+    case "save_settings": data.settings = structuredClone(args.settings); return data.settings;
+    case "plugin:updater|check": return { rid: 1, version: "0.9.0-preview", currentVersion: "0.8.0-preview" };
+    case "launch_module": emit("tauri://blur", null); return;
+    case "quit_app":
+    case "hide_launcher_window": return;
     case "get_dashboard": return structuredClone(data);
     case "get_launcher_data": return [structuredClone(data), structuredClone(groups)];
     case "list_work_groups": return structuredClone(groups);
@@ -27,10 +36,9 @@ const invoke = async (cmd: string,args: any = {}) => {
     case "plugin:event|unlisten": listeners.delete(args.eventId); return;
     case "plugin:app|version": return "0.8.0-preview";
     case "plugin:autostart|is_enabled": return false;
-    case "hide_launcher_window": return;
     default: throw new Error(`Preview fixture has no command: ${cmd}`);
   }
 };
-(window as any).__TAURI_INTERNALS__={ metadata:{currentWebview:{label:"main"},currentWindow:{label:new URLSearchParams(location.search).has("launcher")?"launcher":"main"}}, transformCallback:(fn:Function)=>{const id=++serial;callbacks.set(id,fn);return id;}, invoke };
+(window as any).__TAURI_INTERNALS__={ metadata:{currentWebview:{label},currentWindow:{label}}, transformCallback:(fn:Function)=>{const id=++serial;callbacks.set(id,fn);return id;}, invoke };
 (window as any).__TAURI_EVENT_PLUGIN_INTERNALS__={unregisterListener:()=>{}};
 void import("../src/main");

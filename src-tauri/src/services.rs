@@ -394,10 +394,12 @@ fn windows_batch_command(executable: &Path, args: &[String]) -> Command {
     command
 }
 
+/// Launch the selected module, optionally skipping its one-level links for this request.
 pub fn launch_module(
     db: &Connection,
     module_id: &str,
     override_ide_id: Option<String>,
+    standalone: bool,
 ) -> Result<LaunchResult, String> {
     let project = list_projects(db)?
         .into_iter()
@@ -409,6 +411,9 @@ pub fn launch_module(
         .find(|module| module.id == module_id)
         .ok_or_else(|| "找不到要打开的项目".to_string())?;
     let installations = list_installations(db)?;
+    if standalone {
+        return launch_single_module(db, &project, module, override_ide_id, &installations);
+    }
     let mut linked_count = 0;
     for linked_id in &module.linked_module_ids {
         if let Some(linked) = project.modules.iter().find(|item| &item.id == linked_id) {
@@ -945,6 +950,27 @@ pub fn open_project_terminal(path: &str) -> Result<(), String> {
     {
         let _ = directory;
         Err("当前系统暂不支持打开终端".into())
+    }
+}
+
+#[cfg(test)]
+mod launch_tests {
+    use super::*;
+
+    #[test]
+    fn standalone_skips_linked_modules_for_one_request_only() {
+        let db = Connection::open_in_memory().unwrap();
+        crate::database::migrate(&db).unwrap();
+        db.execute_batch(r#"
+            INSERT INTO projects (id, name, created_at, updated_at) VALUES ('p', '业务', 0, 0);
+            INSERT INTO project_modules (id, project_id, name, module_type, linked_module_ids, created_at, updated_at)
+            VALUES ('a', 'p', '当前', 'api', '["b"]', 0, 0), ('b', 'p', '关联', 'web', '[]', 0, 0);
+        "#).unwrap();
+        // Neither module has a path, so the first attempted launch identifies the order.
+        let single = launch_module(&db, "a", None, true).unwrap_err();
+        assert!(single.contains("业务 / 当前"), "{single}");
+        let normal = launch_module(&db, "a", None, false).unwrap_err();
+        assert!(normal.contains("联动项目“关联”"), "{normal}");
     }
 }
 

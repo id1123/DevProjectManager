@@ -771,7 +771,7 @@ dependencies = [
 
 [[package]]
 name = "devprojectmanager"
-version = "0.8.3"
+version = "0.8.4"
 dependencies = [
  "rusqlite",
  "serde",
@@ -786,6 +786,7 @@ dependencies = [
  "tauri-plugin-single-instance",
  "tauri-plugin-updater",
  "uuid",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]

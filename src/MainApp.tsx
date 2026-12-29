@@ -1,6 +1,6 @@
 import DropProjectEntry from "./DropProjectEntry";
 import { GroupRunner, PathMaintenance, WorkGroupsPanel } from "./WorkspacePanels";
-import type { WorkGroup } from "./types";
+import { defaultSettings, type WorkGroup } from "./types";
 import { createContext, useContext, useEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { getVersion } from "@tauri-apps/api/app";
@@ -72,7 +72,7 @@ const emptyDashboard: DashboardData = {
   projects: [],
   ideDefinitions: [],
   ideInstallations: [],
-  settings: { theme: "system", globalShortcut: "CommandOrControl+Shift+P", launcherWidth: 720, launcherHeight: 440, defaultIdeIds: {} },
+  settings: defaultSettings,
 };
 
 function normalizeDashboard(value: DashboardData): DashboardData {
@@ -102,6 +102,7 @@ export default function MainApp() {
   const [groups, setGroups] = useState<WorkGroup[]>([]);
   const [runningGroupId, setRunningGroupId] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
+  const updates = useAppUpdates(loading ? null : dashboard.settings);
   const [projectEditor, setProjectEditor] = useState<Project | "new" | null>(null);
   const [moduleEditor, setModuleEditor] = useState<{ project: Project; module?: ProjectModule } | null>(null);
   const [confirm, setConfirm] = useState<{ title: string; body: string; action: () => Promise<boolean> } | null>(null);
@@ -251,7 +252,7 @@ export default function MainApp() {
           <NavItem active={view === "all" && !selectedProject} icon={<LayoutGrid />} label="全部项目" onClick={() => { setSelectedProjectId(null); setView("all"); }} />
           <NavItem active={view === "recent" && !selectedProject} icon={<Clock3 />} label="最近打开" onClick={() => { setSelectedProjectId(null); setView("recent"); }} />
         </nav>
-        <div className="sidebar-tools"><button onClick={() => setPathScope("")}><FolderOpen size={17} /><span>路径维护</span></button><button onClick={() => setGroupScope("")}><Boxes size={17} /><span>工作组合</span></button><button title="设置" onClick={() => { setSettingsTab("general"); setSettingsOpen(true); }}><Settings size={17} /><span>设置</span></button></div>
+        <div className="sidebar-tools"><button onClick={() => setPathScope("")}><FolderOpen size={17} /><span>路径维护</span></button><button onClick={() => setGroupScope("")}><Boxes size={17} /><span>工作组合</span></button><button title="设置" onClick={() => { setSettingsTab("general"); setSettingsOpen(true); }}><Settings size={17} /><span>设置</span>{updates.availableUpdate && <span className="update-badge">新版本 {updates.availableUpdate.version}</span>}</button></div>
       </aside>
 
       <main className="main-content">
@@ -281,7 +282,7 @@ export default function MainApp() {
               {view === "all" ? <button className="primary-button" onClick={() => setProjectEditor("new")}><Plus size={18} />新建业务项目</button> : <button className="secondary-button" onClick={() => setView("all")}><LayoutGrid size={17} />查看全部项目</button>}
             </header>
             <div className="toolbar">
-              <label className="search-box"><Search size={18} /><input value={query} onChange={(event) => setQuery(event.target.value)} placeholder="搜索项目、标签或路径（支持拖入目录或 .sln 添加）" />{query && <button className="icon-button compact" onClick={() => setQuery("")}><X size={15} /></button>}</label>
+              <label className="search-box"><Search size={18} /><input value={query} onChange={(event) => setQuery(event.target.value)} placeholder="搜索项目、标签或路径（支持拖入目录或 .sln / .slnx 添加）" />{query && <button className="icon-button compact" onClick={() => setQuery("")}><X size={15} /></button>}</label>
               {view === "all" && <div className="density-toggle" role="group" aria-label="项目显示模式"><button className={!compactMode ? "active" : ""} aria-pressed={!compactMode} onClick={() => { setCompactMode(false); window.localStorage.setItem("project-hub:list-density", "detailed"); }}><LayoutGrid size={16} />详细</button><button className={compactMode ? "active" : ""} aria-pressed={compactMode} onClick={() => { setCompactMode(true); window.localStorage.setItem("project-hub:list-density", "compact"); }}><Rows3 size={16} />精简</button></div>}
               <button className="secondary-button" onClick={() => void refresh()}><RefreshCw size={17} />刷新列表</button>
             </div>
@@ -308,7 +309,7 @@ export default function MainApp() {
       {moduleEditor && <ModuleModal project={moduleEditor.project} module={moduleEditor.module} definitions={dashboard.ideDefinitions} installations={dashboard.ideInstallations} defaultIdeIds={dashboard.settings.defaultIdeIds} tagSuggestions={allTags} onClose={() => setModuleEditor(null)} onSave={(input) => run(() => api.saveModule(input), input.id ? "项目已更新" : "项目已添加").then((saved) => { if (saved) setModuleEditor(null); })} />}
       {settingsOpen && <Modal title="设置" subtitle="调整外观、快捷键、IDE 和本地配置。" onClose={() => setSettingsOpen(false)} wide>
         <div className="settings-tabs" role="tablist" aria-label="设置分类"><button role="tab" aria-selected={settingsTab === "general"} className={settingsTab === "general" ? "active" : ""} onClick={() => setSettingsTab("general")}><Settings size={16} />常规设置</button><button role="tab" aria-selected={settingsTab === "ides"} className={settingsTab === "ides" ? "active" : ""} onClick={() => setSettingsTab("ides")}><Laptop size={16} />IDE 管理</button></div>
-        <div style={{ display: settingsTab === "general" ? undefined : "none" }}><SettingsPage settings={dashboard.settings} ideDefinitions={dashboard.ideDefinitions} onSave={async (settings) => { const saved = await run(async () => { if (settings.globalShortcut !== dashboard.settings.globalShortcut) await api.setGlobalShortcut(settings.globalShortcut); await api.saveSettings(settings); }, "设置已保存"); if (saved) setSettingsOpen(false); }} /></div>
+        <div style={{ display: settingsTab === "general" ? undefined : "none" }}><SettingsPage updates={updates} settings={dashboard.settings} ideDefinitions={dashboard.ideDefinitions} onSave={async (settings) => { const saved = await run(async () => { if (settings.globalShortcut !== dashboard.settings.globalShortcut) await api.setGlobalShortcut(settings.globalShortcut); await api.saveSettings(settings); }, "设置已保存"); if (saved) setSettingsOpen(false); }} /></div>
         <div style={{ display: settingsTab === "ides" ? undefined : "none" }}><IdeManager dashboard={dashboard} onRefresh={() => run(api.detectIdes, "IDE 检测完成")} onSave={(definition, installation) => run(async () => { const saved = await api.saveIdeDefinition(definition); await api.saveIde({ ...installation, ideId: saved.id }); }, definition.id ? "IDE 配置已保存" : "自定义 IDE 已添加")} onDelete={(ide) => setConfirm({ title: `删除“${ide.name}”？`, body: "将删除这个 IDE 的启动配置，已选择它的项目会保留，但需要重新指定启动应用。", action: () => run(() => api.deleteIdeDefinition(ide.id), "自定义 IDE 已删除") })} /></div>
       </Modal>}
       {confirm && <ConfirmModal {...confirm} onClose={() => setConfirm(null)} onConfirm={() => confirm.action().then((saved) => { if (saved) setConfirm(null); })} />}
@@ -490,42 +491,18 @@ function IdeEditor({ ide, installation, onClose, onSave }: { ide?: IdeDefinition
   return <Modal title={ide ? `配置 ${ide.name}` : "添加自定义 IDE"} subtitle="命令模式会从系统 PATH 查找程序；参数模板中的 {path} 会替换为项目路径。" onClose={onClose} wide nested><form className="form-stack" onSubmit={submit}><label>显示名称<input autoFocus required value={name} onChange={(event) => setName(event.target.value)} placeholder="输入 IDE 名称" /></label><label>启动方式<select value={launchKind} onChange={(event) => setLaunchKind(event.target.value)}><option value="command">系统命令（推荐）</option><option value="executable">可执行文件</option>{currentPlatform() === "macos" && <option value="macosApp">macOS 应用</option>}</select></label><label>{launchKind === "command" ? "启动命令" : "程序位置"}<div className="path-picker"><input required value={command} onChange={(event) => setCommand(event.target.value)} placeholder={launchKind === "command" ? "输入系统命令" : "选择程序文件"} />{launchKind !== "command" && <button type="button" className="secondary-button" onClick={pickExecutable}><FolderOpen size={17} />选择</button>}</div><small className="field-help">命令模式可直接填写 code、idea 等已加入 PATH 的命令，无需填写完整安装路径。</small></label><label>默认参数模板<textarea value={argumentsText} onChange={(event) => setArgumentsText(event.target.value)} placeholder="{path}" /><small className="field-help">每行一个参数，使用 {"{path}"} 表示项目路径。</small></label><div className="path-kind-options"><span>支持的路径</span><label><input type="checkbox" checked={supportsFile} onChange={(event) => setSupportsFile(event.target.checked)} />项目文件</label><label><input type="checkbox" checked={supportsDirectory} onChange={(event) => setSupportsDirectory(event.target.checked)} />项目文件夹</label></div><div className="modal-actions"><button type="button" className="secondary-button" onClick={onClose}>取消</button><button className="primary-button" disabled={saving || !name.trim() || !command.trim() || (!supportsFile && !supportsDirectory)}>{saving ? "正在保存…" : ide ? "保存配置" : "添加 IDE"}</button></div></form></Modal>;
 }
 
-function SettingsPage({ settings, ideDefinitions, onSave }: { settings: AppSettings; ideDefinitions: IdeDefinition[]; onSave: (settings: AppSettings) => void }) {
-  const [draft, setDraft] = useState(settings);
-  const [appVersion, setAppVersion] = useState("-");
+/** Run the optional check once after loading the saved startup preferences. */
+function useAppUpdates(settings: AppSettings | null) {
   const [availableUpdate, setAvailableUpdate] = useState<Awaited<ReturnType<typeof check>>>(null);
   const [updateStatus, setUpdateStatus] = useState("点击检查是否有可用的新版本。");
   const [updateBusy, setUpdateBusy] = useState(false);
   const [updateProgress, setUpdateProgress] = useState<number | null>(null);
-  const [autostartEnabled, setAutostartEnabled] = useState(false);
-  const [autostartBusy, setAutostartBusy] = useState(true);
-  const [autostartError, setAutostartError] = useState("");
-  const defaultTypes = [{ type: "api", label: "API", pathKind: "file" }, { type: "web", label: "WEB", pathKind: "directory" }, { type: "app", label: "APP", pathKind: "directory" }] as const;
-  function setDefaultIde(type: "api" | "web" | "app", ideId: string) {
-    const defaultIdeIds = { ...draft.defaultIdeIds };
-    if (ideId) defaultIdeIds[type] = ideId;
-    else delete defaultIdeIds[type];
-    setDraft({ ...draft, defaultIdeIds });
-  }
-  useEffect(() => setDraft(settings), [settings]);
-  useEffect(() => { void getVersion().then(setAppVersion).catch(() => setAppVersion("未知")); }, []);
+  const startupChecked = useRef(false);
   useEffect(() => {
-    void isAutostartEnabled().then(setAutostartEnabled).catch((error) => setAutostartError(`读取开机自启状态失败：${errorMessage(error)}`)).finally(() => setAutostartBusy(false));
-  }, []);
-
-  async function setAutostart(enabled: boolean) {
-    setAutostartBusy(true);
-    setAutostartError("");
-    try {
-      if (enabled) await enableAutostart();
-      else await disableAutostart();
-      setAutostartEnabled(await isAutostartEnabled());
-    } catch (error) {
-      setAutostartError(`设置开机自启失败：${errorMessage(error)}`);
-    } finally {
-      setAutostartBusy(false);
-    }
-  }
+    if (!settings || startupChecked.current) return;
+    startupChecked.current = true;
+    if (settings.autoCheckUpdates) void checkForUpdate();
+  }, [settings]);
 
   async function checkForUpdate() {
     setUpdateBusy(true);
@@ -569,7 +546,68 @@ function SettingsPage({ settings, ideDefinitions, onSave }: { settings: AppSetti
     }
   }
 
-  return <div className="settings-stack"><section className="settings-card"><div className="settings-title"><div><h2>外观</h2><p>选择适合当前工作环境的主题。</p></div></div><div className="theme-options"><ThemeOption active={draft.theme === "system"} icon={<Laptop />} label="跟随系统" onClick={() => setDraft({ ...draft, theme: "system" })} /><ThemeOption active={draft.theme === "light"} icon={<Sun />} label="浅色" onClick={() => setDraft({ ...draft, theme: "light" })} /><ThemeOption active={draft.theme === "dark"} icon={<Moon />} label="深色" onClick={() => setDraft({ ...draft, theme: "dark" })} /></div></section><section className="settings-card"><div className="settings-title"><div><h2>快速启动</h2><p>该快捷键在应用后台运行时也可以唤起搜索窗口。</p></div></div><label className="setting-field"><span>全局快捷键</span><input value={draft.globalShortcut} onChange={(event) => setDraft({ ...draft, globalShortcut: event.target.value })} placeholder="CommandOrControl+Shift+P" /></label></section><section className="settings-card default-ide-settings"><div className="settings-title"><div><h2>项目类型默认应用</h2><p>每种类型选择一个默认应用；新建项目时会预选，也可以在项目中更改。</p></div></div><div className="default-ide-grid">{defaultTypes.map(({ type, label, pathKind }) => <label key={type}>{label}<select value={draft.defaultIdeIds[type] ?? ""} onChange={(event) => setDefaultIde(type, event.target.value)}><option value="">不设置</option>{ideDefinitions.filter((ide) => ide.supportedPlatforms.includes(currentPlatform()) && supportsPath(ide, pathKind)).map((ide) => <option value={ide.id} key={ide.id}>{ide.name}</option>)}</select></label>)}</div></section><section className="settings-card"><div className="settings-title"><div><h2>开机启动</h2><p>登录系统后自动运行 Project Hub。</p></div></div><label className="autostart-option"><input type="checkbox" checked={autostartEnabled} disabled={autostartBusy} onChange={(event) => void setAutostart(event.target.checked)} /><span>开机自启</span></label>{autostartError && <p className="setting-error" role="alert">{autostartError}</p>}</section><section className="settings-card"><div className="settings-title"><div><h2>软件更新</h2><p>当前版本 {appVersion}，更新包从 GitHub Releases 获取并校验签名。</p></div></div><div className="update-row"><div><strong>{updateStatus}</strong>{updateProgress !== null && <div className="update-progress"><i style={{ width: `${updateProgress}%` }} /></div>}</div>{availableUpdate ? <button className="primary-button" disabled={updateBusy} onClick={() => void installUpdate()}><Download size={17} />{updateBusy ? `下载中${updateProgress !== null ? ` ${updateProgress}%` : "…"}` : `更新到 ${availableUpdate.version}`}</button> : <button className="secondary-button" disabled={updateBusy} onClick={() => void checkForUpdate()}><RefreshCw size={17} />{updateBusy ? "检查中…" : "检查更新"}</button>}</div></section><div className="save-row"><button className="primary-button" onClick={() => onSave(draft)}>保存设置</button></div></div>;
+  return { availableUpdate, updateStatus, updateBusy, updateProgress, checkForUpdate, installUpdate };
+}
+
+function SettingsPage({ updates, settings, ideDefinitions, onSave }: { updates: ReturnType<typeof useAppUpdates>; settings: AppSettings; ideDefinitions: IdeDefinition[]; onSave: (settings: AppSettings) => void }) {
+  const { availableUpdate, updateStatus, updateBusy, updateProgress, checkForUpdate, installUpdate } = updates;
+  const [draft, setDraft] = useState(settings);
+  const [appVersion, setAppVersion] = useState("-");
+  const [autostartEnabled, setAutostartEnabled] = useState(false);
+  const [autostartBusy, setAutostartBusy] = useState(true);
+  const [autostartError, setAutostartError] = useState("");
+  const defaultTypes = [{ type: "api", label: "API", pathKind: "file" }, { type: "web", label: "WEB", pathKind: "directory" }, { type: "app", label: "APP", pathKind: "directory" }] as const;
+  function setDefaultIde(type: "api" | "web" | "app", ideId: string) {
+    const defaultIdeIds = { ...draft.defaultIdeIds };
+    if (ideId) defaultIdeIds[type] = ideId;
+    else delete defaultIdeIds[type];
+    setDraft({ ...draft, defaultIdeIds });
+  }
+  useEffect(() => setDraft(settings), [settings]);
+  useEffect(() => { void getVersion().then(setAppVersion).catch(() => setAppVersion("未知")); }, []);
+  useEffect(() => {
+    void isAutostartEnabled().then(setAutostartEnabled).catch((error) => setAutostartError(`读取开机自启状态失败：${errorMessage(error)}`)).finally(() => setAutostartBusy(false));
+  }, []);
+
+  async function setAutostart(enabled: boolean) {
+    setAutostartBusy(true);
+    setAutostartError("");
+    try {
+      if (enabled) await enableAutostart();
+      else await disableAutostart();
+      setAutostartEnabled(await isAutostartEnabled());
+    } catch (error) {
+      setAutostartError(`设置开机自启失败：${errorMessage(error)}`);
+    } finally {
+      setAutostartBusy(false);
+    }
+  }
+
+  return <div className="settings-stack">
+    <section className="settings-card"><div className="settings-title"><div><h2>外观</h2><p>选择适合当前工作环境的主题。</p></div></div><div className="theme-options"><ThemeOption active={draft.theme === "system"} icon={<Laptop />} label="跟随系统" onClick={() => setDraft({ ...draft, theme: "system" })} /><ThemeOption active={draft.theme === "light"} icon={<Sun />} label="浅色" onClick={() => setDraft({ ...draft, theme: "light" })} /><ThemeOption active={draft.theme === "dark"} icon={<Moon />} label="深色" onClick={() => setDraft({ ...draft, theme: "dark" })} /></div></section>
+    <section className="settings-card"><div className="settings-title"><div><h2>快速启动</h2><p>该快捷键在应用后台运行时也可以唤起搜索窗口。</p></div></div><label className="setting-field"><span>全局快捷键</span><input value={draft.globalShortcut} onChange={(event) => setDraft({ ...draft, globalShortcut: event.target.value })} placeholder="CommandOrControl+Shift+P" /></label></section>
+    <section className="settings-card tray-settings">
+      <div className="settings-title"><div><h2>系统托盘</h2><p>{currentPlatform() === "windows" ? "菜单中左键按配置启动，右键只启动当前项目。" : "可通过业务项目下的“单独启动”菜单跳过联动。"}</p></div></div>
+      <div className="default-ide-grid">
+        {(["trayLeftClick", "trayRightClick"] as const).map(key => <label key={key}>
+          {key === "trayLeftClick" ? "左键点击托盘" : "右键点击托盘"}
+          <select value={draft[key]} onChange={event => setDraft({ ...draft, [key]: event.target.value })}>
+            <option value="quickPanel">打开快捷面板</option>
+            <option value="mainPanel">打开主面板</option>
+          </select>
+        </label>)}
+      </div>
+    </section>
+    <section className="settings-card default-ide-settings"><div className="settings-title"><div><h2>项目类型默认应用</h2><p>新建项目时预选对应应用，可在项目中更改。</p></div></div><div className="default-ide-grid">{defaultTypes.map(({ type, label, pathKind }) => <label key={type}>{label}<select value={draft.defaultIdeIds[type] ?? ""} onChange={(event) => setDefaultIde(type, event.target.value)}><option value="">不设置</option>{ideDefinitions.filter((ide) => ide.supportedPlatforms.includes(currentPlatform()) && supportsPath(ide, pathKind)).map((ide) => <option value={ide.id} key={ide.id}>{ide.name}</option>)}</select></label>)}</div></section>
+    <section className="settings-card"><div className="settings-title"><div><h2>开机启动</h2><p>登录系统后自动运行 Project Hub。</p></div></div><label className="autostart-option"><input type="checkbox" checked={autostartEnabled} disabled={autostartBusy} onChange={(event) => void setAutostart(event.target.checked)} /><span>开机自启</span></label>{autostartError && <p className="setting-error" role="alert">{autostartError}</p>}</section>
+    <section className="settings-card"><div className="settings-title"><div><h2>软件更新</h2><p>当前版本 {appVersion}，更新时自动校验签名。</p></div></div>
+      <label className="autostart-option"><input type="checkbox" checked={draft.autoCheckUpdates} onChange={event => setDraft({ ...draft, autoCheckUpdates: event.target.checked })} /><span>启动时自动检查更新</span></label>
+      <div className="update-row"><div><strong>{updateStatus}</strong>{updateProgress !== null && <div className="update-progress"><i style={{ width: `${updateProgress}%` }} /></div>}</div>{availableUpdate ? <button className="primary-button" disabled={updateBusy} onClick={() => void installUpdate()}><Download size={17} />{updateBusy ? `下载中${updateProgress !== null ? ` ${updateProgress}%` : "…"}` : `更新到 ${availableUpdate.version}`}</button> : <button className="secondary-button" disabled={updateBusy} onClick={() => void checkForUpdate()}><RefreshCw size={17} />{updateBusy ? "检查中…" : "检查更新"}</button>}</div></section>
+    <div className="save-row">
+      {settings.trayLeftClick === "mainPanel" && settings.trayRightClick === "mainPanel" && <button className="secondary-button" onClick={() => void api.quit()}>退出应用</button>}
+      <button className="primary-button" onClick={() => onSave(draft)}>保存设置</button>
+    </div>
+  </div>;
 }
 
 function ThemeOption({ active, icon, label, onClick }: { active: boolean; icon: React.ReactNode; label: string; onClick: () => void }) { return <button className={`theme-option ${active ? "active" : ""}`} onClick={onClick}>{icon}<span>{label}</span></button>; }
@@ -603,7 +641,7 @@ function ModuleModal({ project, module, definitions, installations, defaultIdeId
   }
   const [name, setName] = useState(module?.name ?? ""); const [moduleType, setModuleType] = useState<ModuleType>(module?.moduleType ?? "api"); const [pathKind, setPathKind] = useState<PathKind>(module?.path?.pathKind ?? (moduleType === "api" ? "file" : "directory")); const [path, setPath] = useState(module?.path?.path ?? ""); const [ideId, setIdeId] = useState(module ? module.ideId ?? "" : defaultIde("api", "file")); const [description, setDescription] = useState(module?.description ?? ""); const [tags, setTags] = useState(module?.tags ?? [module?.moduleType ?? "api"]); const [favorite, setFavorite] = useState(module?.isFavorite ?? false); const [linkedModuleIds, setLinkedModuleIds] = useState(module?.linkedModuleIds ?? []);
   const availableIdes = definitions.filter((ide) => ide.supportedPlatforms.includes(currentPlatform()) && supportsPath(ide, pathKind));
-  async function pickPath() { const selected = await open({ multiple: false, directory: pathKind === "directory", filters: pathKind === "file" && moduleType === "api" ? [{ name: "解决方案文件", extensions: ["sln"] }] : undefined }); if (typeof selected === "string") setPath(selected); }
+  async function pickPath() { const selected = await open({ multiple: false, directory: pathKind === "directory", filters: pathKind === "file" && moduleType === "api" ? [{ name: "解决方案文件", extensions: ["sln", "slnx"] }] : undefined }); if (typeof selected === "string") setPath(selected); }
   return <Modal title={module ? "编辑项目" : `给“${project.name}”添加项目`} subtitle="文件和文件夹会按原始路径保存，不会复制或修改代码。" onClose={onClose} wide><form className="form-stack module-form" onSubmit={(event) => { event.preventDefault(); const selectedIde = definitions.find((ide) => ide.id === ideId); const argumentTemplate = module?.ideId === ideId ? module.argumentTemplate : selectedIde?.defaultArgumentTemplate ?? ["{path}"]; onSave({ id: module?.id, projectId: project.id, name: name.trim(), moduleType, description: description?.trim(), tags, path: { path: path.trim(), pathKind }, ideId: ideId || null, argumentTemplate, linkedModuleIds, isFavorite: favorite, sortOrder: module?.sortOrder ?? Math.max(-1, ...project.modules.map((item) => item.sortOrder)) + 1 }); }}><div className="form-grid"><label>项目名称<input autoFocus required value={name} onChange={(event) => setName(event.target.value)} placeholder="输入项目名称" /></label><label>类型<select value={moduleType} onChange={(event) => { const value = event.target.value as ModuleType; if (!module) setTags((current) => { const withoutPreviousType = current.filter((tag) => tag.toLocaleLowerCase() !== moduleType); return withoutPreviousType.some((tag) => tag.toLocaleLowerCase() === value) ? withoutPreviousType : [...withoutPreviousType, value]; }); setModuleType(value); if (!module) { const kind = value === "api" ? "file" : "directory"; setPathKind(kind); setIdeId(defaultIde(value, kind)); } }}>{Object.entries(moduleTypeLabel).map(([value, label]) => <option key={value} value={value}>{label}</option>)}</select></label></div><div className="path-config-grid"><label>路径类型<div className="segmented"><button type="button" className={pathKind === "file" ? "active" : ""} onClick={() => { setPathKind("file"); setIdeId(module ? "" : defaultIde(moduleType, "file")); }}>文件</button><button type="button" className={pathKind === "directory" ? "active" : ""} onClick={() => { setPathKind("directory"); setIdeId(module ? "" : defaultIde(moduleType, "directory")); }}>文件夹</button></div></label><label>本地路径<div className="path-picker"><input required value={path} onChange={(event) => setPath(event.target.value)} placeholder={pathKind === "file" ? "选择项目文件" : "选择项目根目录"} /><button type="button" className="secondary-button" onClick={pickPath}><FolderOpen size={17} />选择</button></div></label></div><label>打开应用<select required value={ideId ?? ""} onChange={(event) => setIdeId(event.target.value)}><option value="">选择用于打开该项目的 IDE</option>{availableIdes.map((ide) => { const status = ideInstallation(ide, installations)?.status; const installed = status === "available" || status === "installed"; return <option key={ide.id} value={ide.id}>{ide.name}{installed ? "" : "（未检测到）"}</option>; })}</select><small className="field-help">未检测到的 IDE 仍可保存，之后可到 IDE 管理中重新配置。</small></label><label>描述（可选）<textarea value={description ?? ""} onChange={(event) => setDescription(event.target.value)} placeholder="补充项目说明" /></label><TagEditor value={tags} suggestions={tagSuggestions} onChange={setTags} />{project.modules.some((item) => item.id !== module?.id) && <div className="linked-launch"><span className="form-field-label">联动启动（可选）</span><small>打开当前项目时，先依次打开所选项目；只执行一层联动。</small><div className="linked-launch-options">{project.modules.filter((item) => item.id !== module?.id).map((item) => <label key={item.id}><input type="checkbox" checked={linkedModuleIds.includes(item.id)} onChange={(event) => setLinkedModuleIds((current) => event.target.checked ? [...current, item.id] : current.filter((id) => id !== item.id))} /><span>{item.name}</span></label>)}</div></div>}<label className="checkbox-row"><input type="checkbox" checked={favorite} onChange={(event) => setFavorite(event.target.checked)} /><span><strong>收藏项目</strong><small>在收藏筛选和快速启动中优先显示</small></span></label><div className="modal-actions"><button type="button" className="secondary-button" onClick={onClose}>取消</button><button className="primary-button" disabled={!name.trim() || !path.trim() || !ideId}>{module ? "保存更改" : "添加项目"}</button></div></form></Modal>;
 }
 
